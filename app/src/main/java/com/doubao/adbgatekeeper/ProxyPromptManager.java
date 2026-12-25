@@ -74,16 +74,17 @@ public final class ProxyPromptManager {
     private static long nextId = 1;
     private static volatile Listener listener;
 
-    /** 登记一条待确认命令；待确认过多时返回 null。 */
+    /** 登记一条待确认命令；待确认过多时返回 null。无论入队成功还是被拒，都通知监听者刷新界面。 */
     public static PendingRequest submit(String command, RiskAnalyzer.Assessment assessment, String clientInfo) {
         PendingRequest req;
         synchronized (LOCK) {
             if (PENDING.size() >= MAX_PENDING) {
-                return null;
+                req = null;
+            } else {
+                long id = nextId++;
+                req = new PendingRequest(id, command, assessment, clientInfo);
+                PENDING.put(id, req);
             }
-            long id = nextId++;
-            req = new PendingRequest(id, command, assessment, clientInfo);
-            PENDING.put(id, req);
         }
         notifyListener();
         return req;
