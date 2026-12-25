@@ -193,6 +193,9 @@ public class MainActivity extends Activity {
         if (AdbProxyService.isRunning() && !ProxyPromptManager.snapshot().isEmpty()) {
             requestProxyPromptRefresh();
         }
+        // 销毁前关闭高风险对话框并清空界面状态；待确认请求仍保留在 ProxyPromptManager 中，
+        // 下次回到界面时由 maybeShowPendingProxyPrompt 重新弹出。
+        dismissProxyDialogOnDestroy();
         if (mainHandler != null) {
             mainHandler.removeCallbacksAndMessages(null);
         }
@@ -204,6 +207,20 @@ public class MainActivity extends Activity {
             // Shizuku 不可用时无需处理
         }
         super.onDestroy();
+    }
+
+    private void dismissProxyDialogOnDestroy() {
+        AlertDialog dialog = proxyDialog;
+        proxyDialogShowing = false;
+        proxyDialog = null;
+        currentProxyRequestId = 0;
+        if (dialog != null) {
+            try {
+                dialog.dismiss();
+            } catch (Throwable ignored) {
+                // 窗口可能已被系统销毁，忽略即可
+            }
+        }
     }
 
     private void registerShizukuListeners() {
@@ -438,6 +455,8 @@ public class MainActivity extends Activity {
         proxyStartRequestedAt = 0;
         proxyToggleButton.setEnabled(false);
         proxyStatusText.setText("正在停止 ADB 监控端口…");
+        // 先持久化“已停用”，避免系统后续重建服务时再次拉起代理端口。
+        AdbProxyService.setEnabled(this, false);
         try {
             stopService(new Intent(this, AdbProxyService.class));
         } catch (Throwable ignored) {
