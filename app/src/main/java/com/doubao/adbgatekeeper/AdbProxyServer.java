@@ -77,8 +77,8 @@ public final class AdbProxyServer {
     public static final int MAX_PAYLOAD = 256 * 1024;
     private static final int MIN_PAYLOAD = 4 * 1024;
     private static final int MAX_INCOMING_PAYLOAD = 4 * 1024 * 1024;
-    private static final int ACK_TIMEOUT_MS = 5000;
-    private static final int EXIT_FRAME_ACK_TIMEOUT_MS = 3000;
+    private static final int DEFAULT_ACK_TIMEOUT_MS = 5000;
+    private static final int DEFAULT_EXIT_FRAME_ACK_TIMEOUT_MS = 3000;
 
     private static final int SHELL_STDOUT = 1;
     private static final int SHELL_STDERR = 2;
@@ -94,6 +94,9 @@ public final class AdbProxyServer {
     private volatile boolean running;
     private volatile ServerSocket serverSocket;
     private Thread acceptThread;
+    // 包可见，便于单元测试缩短 ACK 超时；生产默认值保持不变。
+    int ackTimeoutMs = DEFAULT_ACK_TIMEOUT_MS;
+    int exitFrameAckTimeoutMs = DEFAULT_EXIT_FRAME_ACK_TIMEOUT_MS;
 
     public AdbProxyServer(String bindHost, int port, ShellHandler handler, Logger logger) {
         this.bindHost = bindHost;
@@ -382,33 +385,45 @@ public final class AdbProxyServer {
                     + "，客户端 " + clientInfo + "，命令：" + shortText(command));
             final String shellCommand = command;
             final boolean useShellV2 = shellV2;
-            handlerExecutor.execute(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        handler.onShellRequest(shellCommand, useShellV2, clientInfo, stream);
-                    } catch (Throwable t) {
-                        log("ShellHandler 异常：" + t.getClass().getSimpleName() + "：" + t.getMessage());
+            try {
+                handlerExecutor.execute(new Runnable() {
+                    @Override
+                    public void run() {
                         try {
-                            if (stream.isOpen()) {
-                                stream.sendStderr(("代理内部错误：" + t.getClass().getSimpleName()
-                                        + "：" + t.getMessage() + "\n").getBytes(StandardCharsets.UTF_8));
+                            handler.onShellRequest(shellCommand, useShellV2, clientInfo, stream);
+                        } catch (Throwable t) {
+                            log("ShellHandler 异常：" + t.getClass().getSimpleName() + "：" + t.getMessage());
+                            try {
+                                if (stream.isOpen()) {
+                                    stream.sendStderr(("代理内部错误：" + t.getClass().getSimpleName()
+                                            + "：" + t.getMessage() + "\n").getBytes(StandardCharsets.UTF_8));
+                                }
+                            } catch (IOException ignored) {
+                                // ignore
                             }
-                        } catch (IOException ignored) {
-                            // ignore
-                        }
-                    } finally {
-                        try {
-                            if (stream.isOpen()) {
-                                stream.finish(0);
+                        } finally {
+                            try {
+                                if (stream.isOpen()) {
+                                    stream.finish(0);
+                                }
+                            } catch (IOException e) {
+                                log("关闭 shell 流失败：" + e.getMessage());
+                                stream.closeNow();
                             }
-                        } catch (IOException e) {
-                            log("关闭 shell 流失败：" + e.getMessage());
-                            stream.closeNow();
                         }
                     }
+                });
+            } catch (Throwable t) {
+                // 服务正在停止导致 executor 拒绝任务：必须清理流条目并尽量回 CLSE，避免残留。
+                streams.remove(localId);
+                stream.closeNow();
+                try {
+                    sendPacket(A_CLSE, localId, hostId, EMPTY);
+                } catch (IOException ignored) {
+                    // 客户端已断开，无需处理
                 }
-            });
+                log("提交 shell 处理任务失败：" + t.getClass().getSimpleName() + "：" + t.getMessage());
+            }
         }
 
         void sendPacket(int command, int arg0, int arg1, byte[] payload) throws IOException {
@@ -437,6 +452,14 @@ public final class AdbProxyServer {
 
         int maxPayloadForWrites() {
             return localMaxPayload;
+        }
+
+        int ackTimeoutMs() {
+            return AdbProxyServer.this.ackTimeoutMs;
+        }
+
+        int exitFrameAckTimeoutMs() {
+            return AdbProxyServer.this.exitFrameAckTimeoutMs;
         }
 
         private int localMaxPayload = MIN_PAYLOAD;
@@ -561,7 +584,7 @@ public final class AdbProxyServer {
                         payload = new byte[n];
                         System.arraycopy(data, offset, payload, 0, n);
                     }
-                    sendWritePacketAndWaitAck(payload, ACK_TIMEOUT_MS, true);
+                    sendWritePacketAndWaitAck(payload, conn.ackTimeoutMs(), true);
                     offset += n;
                 }
             }
@@ -569,20 +592,31 @@ public final class AdbProxyServer {
 
         private void sendWritePacketAndWaitAck(byte[] payload, int timeoutMs, boolean mustSucceed) throws IOException {
             ackSemaphore.drainPermits();
-            conn.sendPacket(A_WRTE, localId, hostId, payload);
+            try {
+                conn.sendPacket(A_WRTE, localId, hostId, payload);
+            } catch (IOException e) {
+                // 写连接失败：把流收敛为关闭状态并从连接表移除，后续不再发帧。
+                closeNow();
+                throw e;
+            }
             boolean acked;
             try {
                 acked = ackSemaphore.tryAcquire(timeoutMs, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                closeNow();
                 throw new IOException("等待客户端确认时被中断");
             }
-            if (!acked && mustSucceed) {
-                throw new IOException("等待 adb 客户端确认（OKAY）超时");
+            if (!acked) {
+                closeNow();
+                if (mustSucceed) {
+                    throw new IOException("等待 adb 客户端确认（OKAY）超时");
+                }
             }
         }
 
         void onAck() {
+            // 每个 WRTE 对应一个 OKAY；迟到 OKAY 只会释放信号量，不会改动 peerClosed/finished 状态。
             ackSemaphore.release();
         }
 
@@ -601,7 +635,7 @@ public final class AdbProxyServer {
                         exit[5] = (byte) (exitCode & 0xff);
                         try {
                             if (isOpenBeforeFinished()) {
-                                sendWritePacketAndWaitAck(exit, EXIT_FRAME_ACK_TIMEOUT_MS, false);
+                                sendWritePacketAndWaitAck(exit, conn.exitFrameAckTimeoutMs(), false);
                             }
                         } catch (IOException ignored) {
                             // 退出帧发送失败时仍尽量发送 CLSE
