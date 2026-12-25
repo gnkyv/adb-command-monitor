@@ -29,10 +29,7 @@ public final class CommandExplainer {
         if (tokens.isEmpty()) {
             return "无法解析命令内容。";
         }
-        int baseIndex = 0;
-        while (baseIndex < tokens.size() && isWrapperOrAssignment(tokens.get(baseIndex))) {
-            baseIndex++;
-        }
+        int baseIndex = skipWrappers(tokens, 0);
         if (baseIndex >= tokens.size()) {
             return "只设置了临时环境变量，没有实际执行的程序。";
         }
@@ -385,13 +382,103 @@ public final class CommandExplainer {
         if (token == null || token.isEmpty()) {
             return false;
         }
-        if (token.matches("^[A-Za-z_][A-Za-z0-9_]*=.*$")) {
+        if (isAssignment(token)) {
             return true;
         }
-        String base = baseName(token);
+        return isWrapperBase(baseName(token));
+    }
+
+    private static boolean isAssignment(String token) {
+        return token != null && token.matches("^[A-Za-z_][A-Za-z0-9_]*=.*$");
+    }
+
+    private static boolean isWrapperBase(String base) {
         return "env".equals(base) || "busybox".equals(base) || "toybox".equals(base)
-                || "nohup".equals(base) || "time".equals(base) || "command".equals(base)
-                || "exec".equals(base) || "nice".equals(base) || "taskset".equals(base);
+                || "nohup".equals(base) || "setsid".equals(base) || "time".equals(base)
+                || "command".equals(base) || "exec".equals(base) || "nice".equals(base)
+                || "taskset".equals(base) || "timeout".equals(base) || "stdbuf".equals(base)
+                || "ionice".equals(base) || "setpriv".equals(base);
+    }
+
+    /**
+     * 跳过外层包装命令及其自带的选项、数值或时长，定位到真正执行的子命令。
+     * 包装命令的参数形态与分析器 RiskAnalyzer.innerCommandIndex 保持一致。
+     */
+    private static int skipWrappers(List<String> tokens, int start) {
+        int i = start;
+        while (i < tokens.size()) {
+            String token = tokens.get(i);
+            if (isAssignment(token)) {
+                i++;
+                continue;
+            }
+            String base = baseName(token);
+            if (!isWrapperBase(base)) {
+                break;
+            }
+            i++;
+            switch (base) {
+                case "timeout":
+                    while (i < tokens.size() && tokens.get(i).startsWith("-")) {
+                        if (tokens.get(i).equals("-s") || tokens.get(i).equals("-k")) {
+                            i += 2;
+                        } else {
+                            i++;
+                        }
+                    }
+                    // 跳过时长参数（如 10、10s）
+                    if (i < tokens.size()) {
+                        i++;
+                    }
+                    break;
+                case "stdbuf":
+                    while (i < tokens.size() && tokens.get(i).startsWith("-")) {
+                        if (tokens.get(i).equals("-i") || tokens.get(i).equals("-o") || tokens.get(i).equals("-e")) {
+                            i += 2;
+                        } else {
+                            i++;
+                        }
+                    }
+                    break;
+                case "nice":
+                    if (i < tokens.size() && tokens.get(i).equals("-n")) {
+                        i += 2;
+                    } else if (i < tokens.size() && tokens.get(i).startsWith("-")) {
+                        i++;
+                    }
+                    break;
+                case "time":
+                case "taskset":
+                case "ionice":
+                case "setpriv":
+                    while (i < tokens.size() && tokens.get(i).startsWith("-")) {
+                        i++;
+                    }
+                    break;
+                case "env":
+                    while (i < tokens.size()) {
+                        String t = tokens.get(i);
+                        if (t.equals("--")) {
+                            i++;
+                            break;
+                        }
+                        if (t.equals("-u") || t.equals("-C") || t.equals("-S")) {
+                            i += 2;
+                            continue;
+                        }
+                        if (t.startsWith("-") || isAssignment(t)) {
+                            i++;
+                            continue;
+                        }
+                        break;
+                    }
+                    break;
+                default:
+                    // setsid / nohup / busybox / toybox / command / exec：紧随其后的就是子命令
+                    break;
+            }
+        }
+        return i;
     }
 
     private static String baseName(String token) {
@@ -583,6 +670,9 @@ public final class CommandExplainer {
         }
         if (containsAny(all, "网络", "远程连接", "上传", "下载")) {
             return "可能把本机文件或隐私数据发送到外部服务器，或被植入不受信任的代码，存在隐私泄露和被远控的风险";
+        }
+        if (containsAny(title, "修改 ContentProvider 数据")) {
+            return "目标 Provider 中的记录可能被新增、覆盖或删除，其他应用保存的重要数据无法直接撤销";
         }
         if (containsAny(all, "截屏", "录屏", "读取系统日志", "读取输入事件", "系统服务状态", "ContentProvider", "显示环境变量", "日志可能包含")) {
             return "可能泄露屏幕内容、按键、日志、账户或应用数据等隐私信息";
