@@ -1,5 +1,6 @@
 package com.doubao.adbgatekeeper;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -11,6 +12,7 @@ import org.junit.Test;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class ProxyPromptManagerTest {
 
@@ -59,6 +61,65 @@ public class ProxyPromptManagerTest {
             assertNotNull(ProxyPromptManager.submit("echo " + i, assessment(), "client"));
         }
         assertNull(ProxyPromptManager.submit("echo overflow", assessment(), "client"));
+    }
+
+    @Test
+    public void decideBeforeAwaitReturnsAllowed() throws Exception {
+        ProxyPromptManager.PendingRequest req =
+                ProxyPromptManager.submit("pm clear com.example.demo", assessment(), "127.0.0.1:40002");
+        assertNotNull(req);
+        assertTrue(ProxyPromptManager.decide(req.id, true));
+        assertTrue(req.await(1000));
+        assertTrue(req.isAllowed());
+        assertFalse(ProxyPromptManager.isPending(req.id));
+    }
+
+    @Test
+    public void concurrentDecideAndAwaitWakesWaiter() throws Exception {
+        ProxyPromptManager.PendingRequest req =
+                ProxyPromptManager.submit("pm clear com.example.demo", assessment(), "127.0.0.1:40003");
+        assertNotNull(req);
+        CountDownLatch waiterReady = new CountDownLatch(1);
+        AtomicBoolean woken = new AtomicBoolean(false);
+        Thread waiter = new Thread(() -> {
+            waiterReady.countDown();
+            woken.set(req.await(2000));
+        });
+        waiter.start();
+        assertTrue(waiterReady.await(1, TimeUnit.SECONDS));
+        assertTrue(ProxyPromptManager.decide(req.id, false));
+        waiter.join(2000);
+        assertTrue(woken.get());
+        assertFalse(req.isAllowed());
+    }
+
+    @Test
+    public void listenerExceptionDoesNotBreakQueue() {
+        ProxyPromptManager.setListener(() -> {
+            throw new RuntimeException("listener boom");
+        });
+        ProxyPromptManager.PendingRequest a =
+                ProxyPromptManager.submit("echo a", assessment(), "client");
+        ProxyPromptManager.PendingRequest b =
+                ProxyPromptManager.submit("echo b", assessment(), "client");
+        assertNotNull(a);
+        assertNotNull(b);
+        assertTrue(ProxyPromptManager.decide(a.id, false));
+        ProxyPromptManager.cancelAll();
+        assertTrue(a.isDecided());
+        assertTrue(b.isDecided());
+        assertFalse(b.isAllowed());
+    }
+
+    @Test
+    public void fullQueueStillNotifiesListener() {
+        for (int i = 0; i < ProxyPromptManager.MAX_PENDING; i++) {
+            assertNotNull(ProxyPromptManager.submit("echo " + i, assessment(), "client"));
+        }
+        AtomicInteger notifications = new AtomicInteger();
+        ProxyPromptManager.setListener(notifications::incrementAndGet);
+        assertNull(ProxyPromptManager.submit("echo overflow", assessment(), "client"));
+        assertEquals(1, notifications.get());
     }
 
     @Test

@@ -43,6 +43,27 @@ public class CommandExplainerTest {
     }
 
     @Test
+    public void wrapperCommandPurposeResolved() {
+        RiskAnalyzer.Assessment a = RiskAnalyzer.analyze("timeout 10 pm clear com.example");
+        assertTrue(CommandExplainer.describePurpose(a).contains("清除指定应用的全部私有数据"));
+
+        RiskAnalyzer.Assessment b = RiskAnalyzer.analyze("setsid am force-stop com.example");
+        assertTrue(CommandExplainer.describePurpose(b).contains("强制停止指定应用"));
+    }
+
+    @Test
+    public void contentWriteLossIsDataNotPrivacy() {
+        RiskAnalyzer.Assessment a = RiskAnalyzer.analyze("content delete --uri content://example");
+        String loss = CommandExplainer.describeLoss(a);
+        assertTrue(loss.contains("新增、覆盖或删除"));
+        assertFalse(loss.contains("泄露"));
+
+        RiskAnalyzer.Assessment b = RiskAnalyzer.analyze("content query --uri content://example");
+        String readLoss = CommandExplainer.describeLoss(b);
+        assertTrue(readLoss.contains("隐私"));
+    }
+
+    @Test
     public void oneLineFlattensAndTruncates() {
         String s = CommandExplainer.oneLine("第一行\n第二行   还有空格", 100);
         assertFalse(s.contains("\n"));
