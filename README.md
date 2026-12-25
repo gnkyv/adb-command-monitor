@@ -1,14 +1,24 @@
-# ADB 命令监控（v1.2.0）
+# ADB 命令监控（v1.3.0）
 
 一个不依赖 Root 的 Android 监控小工具：在手机本地监听兼容 adb 的代理端口，对通过该端口发来的每条 ADB shell 命令**先检查风险，再经 Shizuku 执行**，然后用通知栏或对话框说明这条命令是干什么的、可能带来什么风险和损失。
 
 - 应用名：**ADB 命令监控**（包名仍为 `com.doubao.adbgatekeeper`）
-- 版本：`1.2.0`（versionCode 3）
+- 版本：`1.3.0`（versionCode 4）
 - 支持系统：Android 7.0（API 24）及以上，目标 SDK 34
-- 成品：`ADB-Command-Monitor-v1.2.0.apk`（v2 签名发布版，非 debuggable，约 110 KB）
-- APK SHA-256：`dc94f6c6b09a808cea9e14c5242f21231509e2da4eb8f10bd5a2b031e5ad8845`
-- 签名证书 SHA-256：`7cc6cfe4626b4a84e84bc7eb5fbb6461e39e3776583d929ad1c84aa3078fb1e7`（与 v1.0.0、v1.1.0 相同）
-- 升级：与 v1.0.0、v1.1.0 使用同一发布证书，可直接覆盖安装。应用名和界面变化，配置与历史记录保留。
+- 成品：`ADB-Command-Monitor-v1.3.0.apk`（v2 签名发布版，非 debuggable，约 112 KB）
+- APK SHA-256：`3987b662095053be6ab6a850e20484fb0a4919f92cccdedd616443c78f6f48ad`
+- 签名证书 SHA-256：`7cc6cfe4626b4a84e84bc7eb5fbb6461e39e3776583d929ad1c84aa3078fb1e7`（与 v1.0.0、v1.1.0、v1.2.0 相同）
+- 升级：与旧版本使用同一发布证书，可直接覆盖安装。配置与历史记录保留。
+
+## v1.3.0 更新
+
+- **风险规则补漏**：下载工具输出到受保护路径（如 `curl -o /system/...`、`wget -O /data/system/...`）提升为高风险；`sh/bash -c` 会合并分析后续全部脚本参数；`content call` 独立定为中风险；删除或重定向到含变量/通配的不可解析路径时保守提升为高风险；补齐组合短选项中的上传参数识别。
+- **命令说明更准确**：识别 `timeout`、`setsid`、`stdbuf`、`ionice`、`setpriv` 等包装命令背后的真实用途；`content insert/update/delete` 的损失文案改为“数据被新增、覆盖或删除且可能不可撤销”，不再误写成隐私泄露。
+- **ADB 协议健壮性**：服务停止、写帧失败、等待客户端确认超时或中断后，流会统一收敛关闭并移除，不再悬挂或无关闭帧；退出帧 ACK 与迟到 ACK 不再破坏状态。
+- **待确认队列**：队列已满拒绝新请求时也会刷新界面状态。
+- **服务生命周期**：新增持久化启停标志。界面或通知栏停止后，服务不会被系统重建而“复活”；用户未主动停止时，运行中被系统回收仍保留自愈能力。
+- **界面与读屏**：Activity 销毁时可靠关闭高风险对话框且不丢失待确认请求；历史记录写入与清空共用静态锁，避免清空后被旧快照写回；四个按钮移除固定的 `contentDescription`，TalkBack 会朗读按钮当前动态文字；通知统一使用应用名“ADB 命令监控”。
+- **自动化验证**：新增真实 localhost Socket 协议测试，覆盖握手、多流复用、shell v1/v2、大输出分块 ACK、停止/写超时收敛等；单元测试从 18 个增至 37 个。
 
 ## 工作方式（先看这一段）
 
@@ -37,7 +47,7 @@
 
 ## 安装与首次配置
 
-1. 安装 `ADB-Command-Monitor-v1.2.0.apk`。覆盖安装即可升级，无需卸载旧版。
+1. 安装 `ADB-Command-Monitor-v1.3.0.apk`。覆盖安装即可升级，无需卸载旧版。
 2. 手机上已安装并运行 **Shizuku**（Android 11 及以上可按 Shizuku 指引用无线调试启动，不需要电脑）。
 3. 打开“ADB 命令监控”，点“连接 / 授权 Shizuku”，在 Shizuku 弹窗中允许。
 4. Android 13 及以上启动监控端口前会请求**通知权限**：低/中风险命令只靠通知栏告知，拒绝通知权限时无法启动端口；可点击弹窗里的“去设置”开启后再启动。
@@ -93,7 +103,7 @@ adb -s 127.0.0.1:15555 shell pm clear com.example.demo
 - **安全**：只读或常规命令，例如 `pm list packages`、`settings get`、`getprop`、`wm size`、`cmd overlay list`、`echo`。
 - **低风险**：启动界面、注入按键、读取日志或导出系统状态等，例如 `am start`、`input keyevent`、`logcat -d`、`dumpsys`。
 - **中风险**：改变应用或系统状态，例如 `am force-stop`、`pm grant 普通权限`、`settings put` 普通键、`svc wifi disable`、`wm size 1080x1920`、`date -s`、普通 `rm`、下载文件、`setprop debug.*`、`chmod` 普通文件；未知命令默认按中风险处理。
-- **高风险**：可能破坏系统、清空数据、扩大权限、远控或绕过安全机制，例如 `rm -rf`、`pm clear`、`pm uninstall`、`pm grant` 敏感权限、`settings put global adb_enabled 1`、`appops set` 敏感项、`content delete/insert`、`svc power reboot`、`reboot`、`su`、`setenforce`、`mount`、`dd`、`chmod 777`、写入 `/system` 或 `/data/system`、管道交给 `sh` 执行、`$()`/反引号内的危险命令、`find -delete/-exec`、`xargs rm`、`sed -i`、上传数据、`nc -l`、修改 `service.adb.tcp.port`、锁屏凭据/用户/存储格式化等。
+- **高风险**：可能破坏系统、清空数据、扩大权限、远控或绕过安全机制，例如 `rm -rf`、`pm clear`、`pm uninstall`、`pm grant` 敏感权限、`settings put global adb_enabled 1`、`appops set` 敏感项、`content delete/insert/update`、`svc power reboot`、`reboot`、`su`、`setenforce`、`mount`、`dd`、`chmod 777`、写入 `/system` 或 `/data/system`、下载到受保护路径、含变量/通配的删除或重定向目标、管道交给 `sh` 执行、`$()`/反引号内的危险命令、`find -delete/-exec`、`xargs rm`、`sed -i`、上传数据、`nc -l`、修改 `service.adb.tcp.port`、锁屏凭据/用户/存储格式化等。
 
 ## 命令说明器
 
@@ -117,9 +127,10 @@ adb -s 127.0.0.1:15555 shell pm clear com.example.demo
 - `app/src/main/java/com/doubao/adbgatekeeper/ShellRunnerService.java`：Shizuku 用户服务，`runV2()` 分离 stdout/stderr/退出码
 - `app/src/main/java/com/doubao/adbgatekeeper/MainActivity.java`：只监控界面、Shizuku 授权、端口启停、通知权限、高风险居中对话框、历史记录
 - `app/src/main/res/layout/activity_main.xml`、`app/src/main/res/values/strings.xml`：监控界面布局与文案
-- `app/src/test/java/com/doubao/adbgatekeeper/RiskAnalyzerTest.java`：风险规则单元测试（9 个）
-- `app/src/test/java/com/doubao/adbgatekeeper/ProxyPromptManagerTest.java`：待确认队列单元测试（4 个）
-- `app/src/test/java/com/doubao/adbgatekeeper/CommandExplainerTest.java`：说明器单元测试（5 个）
+- `app/src/test/java/com/doubao/adbgatekeeper/RiskAnalyzerTest.java`：风险规则单元测试（14 个）
+- `app/src/test/java/com/doubao/adbgatekeeper/ProxyPromptManagerTest.java`：待确认队列单元测试（8 个）
+- `app/src/test/java/com/doubao/adbgatekeeper/CommandExplainerTest.java`：说明器单元测试（7 个）
+- `app/src/test/java/com/doubao/adbgatekeeper/AdbProxyServerTest.java`：真实本机 Socket 的 ADB 协议测试（8 个）
 - `keystore/release.keystore`、`keystore.properties`：发布签名密钥与口令（仅本地保留，不要公开；升级必须沿用同一密钥）
 
 云电脑构建命令：
@@ -131,4 +142,8 @@ source ./env.sh
 gradle -p /home/user/Doubao/chats/38456982055591170/adb-gatekeeper testDebugUnitTest assembleRelease lintRelease --no-daemon
 ```
 
-产物在 `app/build/outputs/apk/release/app-release.apk`，发布时复制为 `ADB-Command-Monitor-v1.2.0.apk`。
+产物在 `app/build/outputs/apk/release/app-release.apk`，发布时复制为 `ADB-Command-Monitor-v1.3.0.apk`。
+
+v1.3.0 构建验证结果：`BUILD SUCCESSFUL`；37 个单元测试全部通过（0 失败/0 错误）；`lintRelease` 为 0 errors、26 warnings；APK 通过 v2 签名校验，versionCode 4 / versionName 1.3.0，签名证书 SHA-256 与旧版本一致。
+
+源码仓库：`https://github.com/gnkyv/adb-command-monitor`（main 分支；签名密钥、口令与 APK 不提交到仓库）。
