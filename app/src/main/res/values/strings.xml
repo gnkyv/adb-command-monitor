@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ADB 命令监控</string>
+    <string name="title">ADB 命令监控</string>
+    <string name="subtitle">只监控接入代理端口的 ADB 命令：执行前检查风险，再经 Shizuku 执行。安全、低风险和中风险只在通知栏告知；高风险命令先弹出对话框，由你决定是否执行。</string>
+    <string name="status_initial">Shizuku：正在检查连接状态…</string>
+    <string name="shizuku_button">连接 / 授权 Shizuku</string>
+    <string name="help">使用说明</string>
+    <string name="history_initial">暂无监控记录</string>
+    <string name="history_title">最近监控记录</string>
+    <string name="clear_history">清空记录</string>
+    <string name="proxy_title">ADB 代理监控端口</string>
+    <string name="proxy_intro">启动后会监听一个兼容 adb 的本地端口（默认 127.0.0.1:15555）。通过这个端口发来的每条 shell 命令都会先分析风险：安全、低风险和中风险自动经 Shizuku 执行，完成后在通知栏告知这条命令是干什么的、可能有什么风险和损失；高风险命令会弹出对话框说明用途与可能损失，等你允许后才执行，拒绝或超时不会执行。</string>
+    <string name="proxy_port_label">监听端口</string>
+    <string name="proxy_port_hint">15555</string>
+    <string name="proxy_allow_lan">允许局域网连接（默认只监听本机 127.0.0.1）</string>
+    <string name="proxy_start">启动 ADB 监控端口</string>
+    <string name="proxy_stop">停止 ADB 监控端口</string>
+    <string name="proxy_status_initial">端口未启动。默认监听 127.0.0.1:15555。</string>
+</resources>

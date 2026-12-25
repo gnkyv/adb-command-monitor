@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent">#0B57D0</color>
+    <color name="accent_dark">#0842A0</color>
+    <color name="accent_light">#E8F0FE</color>
+    <color name="background">#FFFFFF</color>
+    <color name="surface">#F7F9FC</color>
+    <color name="text_primary">#1F1F1F</color>
+    <color name="text_secondary">#5F6368</color>
+    <color name="divider">#DADCE0</color>
+    <color name="risk_high">#B3261E</color>
+    <color name="risk_medium">#8A4F00</color>
+    <color name="risk_low">#0B57D0</color>
+    <color name="risk_safe">#0B6B3A</color>
+</resources>
