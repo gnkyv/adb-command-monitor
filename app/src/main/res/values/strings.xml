@@ -17,4 +17,22 @@
     <string name="proxy_start">启动 ADB 监控端口</string>
     <string name="proxy_stop">停止 ADB 监控端口</string>
     <string name="proxy_status_initial">端口未启动。默认监听 127.0.0.1:15555。</string>
+    <string name="permission_title">权限与运行状态</string>
+    <string name="permission_initial">正在检查权限与运行状态…</string>
+    <string name="notify_permission_button">通知权限设置</string>
+    <string name="battery_button">电池优化设置</string>
+    <string name="log_title">应用日志</string>
+    <string name="log_initial">暂无日志</string>
+    <string name="log_refresh">刷新日志</string>
+    <string name="log_export">导出日志</string>
+    <string name="log_share">分享日志</string>
+    <string name="log_clear">清空日志</string>
+    <string name="log_clear_confirm">确定要清空全部应用日志吗？清空后不可恢复。</string>
+    <string name="log_export_success">日志已导出</string>
+    <string name="log_export_failed">日志导出失败，已记录到异常日志</string>
+    <string name="lan_risk_title">开放局域网连接风险提示</string>
+    <string name="lan_risk_message">勾选“允许局域网连接”后，代理端口将监听 0.0.0.0。\n\n风险：\n· 同一 Wi-Fi/局域网内的任意设备（无需配对）都可以连接本端口；\n· 命令与输出为明文传输，未做加密或身份校验；\n· 仅建议在可信网络下临时使用，用完请关闭局域网选项。\n\n是否确认继续开放局域网连接？</string>
+    <string name="lan_risk_confirm">确认开放局域网</string>
+    <string name="log_redaction_notice">日志会自动脱敏 password/token/密码/口令等敏感参数，但不保证绝对安全；分享或导出前请自行检查。</string>
+    <string name="log_share_confirm_message">即将分享日志文本。日志已自动脱敏 password/token 等敏感参数，但不保证绝对安全；分享或导出前请自行检查。\n\n是否继续分享？</string>
 </resources>

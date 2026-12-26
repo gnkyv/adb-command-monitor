@@ -5,10 +5,12 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.View;
@@ -17,6 +19,12 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 import rikka.shizuku.Shizuku;
 
@@ -28,6 +36,7 @@ public class MainActivity extends Activity {
 
     private static final int REQUEST_CODE_SHIZUKU = 4001;
     private static final int REQUEST_CODE_NOTIFY = 4002;
+    private static final int REQUEST_CODE_EXPORT_LOG = 4003;
     private static final String SHIZUKU_PACKAGE = "moe.shizuku.privileged.api";
 
     private TextView statusText;
@@ -39,6 +48,19 @@ public class MainActivity extends Activity {
     private Button proxyToggleButton;
     private Button clearHistoryButton;
     private Button helpButton;
+
+    private TextView permissionStatusText;
+    private Button notifyPermissionButton;
+    private Button batteryOptimizationButton;
+    private TextView logText;
+    private Button refreshLogButton;
+    private Button exportLogButton;
+    private Button shareLogButton;
+    private Button clearLogButton;
+
+    private String lastPermissionSummary = "";
+    private boolean lanConfirmedThisSession = false;
+    private boolean lanIpWarningLogged = false;
 
     private HistoryStore history;
     private Handler mainHandler;
@@ -118,6 +140,15 @@ public class MainActivity extends Activity {
         clearHistoryButton = findViewById(R.id.clearHistoryButton);
         helpButton = findViewById(R.id.helpButton);
 
+        permissionStatusText = findViewById(R.id.permissionStatusText);
+        notifyPermissionButton = findViewById(R.id.notifyPermissionButton);
+        batteryOptimizationButton = findViewById(R.id.batteryOptimizationButton);
+        logText = findViewById(R.id.logText);
+        refreshLogButton = findViewById(R.id.refreshLogButton);
+        exportLogButton = findViewById(R.id.exportLogButton);
+        shareLogButton = findViewById(R.id.shareLogButton);
+        clearLogButton = findViewById(R.id.clearLogButton);
+
         history = new HistoryStore(this);
         mainHandler = new Handler(Looper.getMainLooper());
         proxyPortInput.setText(String.valueOf(AdbProxyService.getSavedPort(this)));
@@ -150,10 +181,49 @@ public class MainActivity extends Activity {
             }
         });
 
+        refreshLogButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                refreshLogs();
+            }
+        });
+        exportLogButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                exportLogs();
+            }
+        });
+        shareLogButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shareLogs();
+            }
+        });
+        clearLogButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmClearLogs();
+            }
+        });
+        notifyPermissionButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openNotificationSettings();
+            }
+        });
+        batteryOptimizationButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openBatterySettings();
+            }
+        });
+
         registerShizukuListeners();
         refreshShizukuStatus();
         refreshProxyUi();
         updateHistory();
+        refreshLogs();
+        refreshPermissionStatus();
     }
 
     @Override
@@ -169,6 +239,8 @@ public class MainActivity extends Activity {
         refreshShizukuStatus();
         refreshProxyUi();
         updateHistory();
+        refreshLogs();
+        refreshPermissionStatus();
         ProxyPromptManager.setListener(proxyPromptListener);
         AdbProxyService.cancelPromptNotification(this);
         maybeShowPendingProxyPrompt();
@@ -300,6 +372,7 @@ public class MainActivity extends Activity {
             Shizuku.requestPermission(REQUEST_CODE_SHIZUKU);
             Toast.makeText(this, "已发送授权请求，请在 Shizuku 弹窗中允许本应用", Toast.LENGTH_LONG).show();
         } catch (Throwable t) {
+            AppLog.exception(t);
             refreshShizukuStatus();
             Toast.makeText(this, "请求 Shizuku 授权失败：" + t.getClass().getSimpleName(), Toast.LENGTH_LONG).show();
         }
@@ -311,8 +384,10 @@ public class MainActivity extends Activity {
         }
         refreshShizukuStatus();
         if (grantResult == PackageManager.PERMISSION_GRANTED) {
+            AppLog.info(AppLogStore.Category.SHIZUKU, "Shizuku 授权成功，命令执行器可用");
             Toast.makeText(this, "Shizuku 授权成功，可以启动监控端口", Toast.LENGTH_SHORT).show();
         } else {
+            AppLog.warn(AppLogStore.Category.SHIZUKU, "Shizuku 授权被拒绝，命令无法执行");
             Toast.makeText(this, "Shizuku 授权被拒绝，监控端口无法执行命令", Toast.LENGTH_LONG).show();
         }
     }
@@ -353,6 +428,14 @@ public class MainActivity extends Activity {
         boolean allowLan = proxyLanCheckBox.isChecked();
         AdbProxyService.saveConfig(this, port, allowLan);
 
+        if (allowLan && !lanConfirmedThisSession) {
+            showLanRiskConfirm(port, allowLan);
+            return;
+        }
+        continueStartProxy(port, allowLan);
+    }
+
+    private void continueStartProxy(int port, boolean allowLan) {
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -362,6 +445,20 @@ public class MainActivity extends Activity {
             return;
         }
         startProxyService(port, allowLan);
+    }
+
+    private void showLanRiskConfirm(final int port, final boolean allowLan) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.lan_risk_title)
+                .setMessage(R.string.lan_risk_message)
+                .setNegativeButton("取消", null)
+                .setPositiveButton(R.string.lan_risk_confirm, (d, which) -> {
+                    lanConfirmedThisSession = true;
+                    AppLog.warn(AppLogStore.Category.PORT_PROXY,
+                            "用户确认开放局域网连接（监听 0.0.0.0）");
+                    continueStartProxy(port, allowLan);
+                })
+                .show();
     }
 
     private String readProxyPortText() {
@@ -480,15 +577,42 @@ public class MainActivity extends Activity {
             int port = AdbProxyService.getRunningPort();
             String bindHost = AdbProxyService.getRunningBindHost();
             boolean lan = "0.0.0.0".equals(bindHost);
-            String connectHost = lan ? "手机IP" : "127.0.0.1";
-            String text = "ADB 监控端口运行中：监听 " + bindHost + ":" + port + "\n"
-                    + (lan ? "局域网连接：在电脑或同一局域网的设备上执行 adb connect " + connectHost + ":" + port
-                    + "（手机与电脑需在同一网络）\n"
-                    : "本机连接：执行 adb connect 127.0.0.1:" + port + "\n")
-                    + "发送命令：adb -s " + connectHost + ":" + port + " shell pm list packages -3\n"
-                    + "监控规则：安全、低风险和中风险自动经 Shizuku 执行，完成后只在通知栏告知用途、风险和结果；"
-                    + "高风险命令会弹出对话框，等你允许后才执行。";
-            proxyStatusText.setText(text);
+            String connectHost = "127.0.0.1";
+            String lanIpWarning = "";
+            if (lan) {
+                String ip = NetworkUtils.getLocalIPv4(this);
+                if (ip != null) {
+                    connectHost = ip;
+                    lanIpWarningLogged = false;
+                } else {
+                    connectHost = null;
+                    lanIpWarning = "\n当前未连接可用 Wi-Fi，局域网连接可能失败。";
+                    if (!lanIpWarningLogged) {
+                        lanIpWarningLogged = true;
+                        AppLog.warn(AppLogStore.Category.PORT_PROXY,
+                                "代理端口运行中，但未获取到可用局域网 IPv4 地址");
+                    }
+                }
+            } else {
+                lanIpWarningLogged = false;
+            }
+            StringBuilder textBuilder = new StringBuilder("ADB 监控端口运行中：监听 ")
+                    .append(bindHost).append(":").append(port).append('\n');
+            if (lan && connectHost != null) {
+                textBuilder.append("局域网连接：在电脑或同一局域网的设备上执行 adb connect ")
+                        .append(connectHost).append(":").append(port)
+                        .append("（手机与电脑需在同一网络）\n");
+            } else if (!lan) {
+                textBuilder.append("本机连接：执行 adb connect 127.0.0.1:").append(port).append('\n');
+            }
+            if (connectHost != null) {
+                textBuilder.append("发送命令：adb -s ").append(connectHost).append(":").append(port)
+                        .append(" shell pm list packages -3\n");
+            }
+            textBuilder.append("监控规则：安全、低风险和中风险自动经 Shizuku 执行，完成后只在通知栏告知用途、风险和结果；")
+                    .append("高风险命令会弹出对话框，等你允许后才执行。")
+                    .append(lanIpWarning);
+            proxyStatusText.setText(textBuilder.toString());
             proxyStatusText.setTextColor(getColor(R.color.risk_safe));
             proxyToggleButton.setText(R.string.proxy_stop);
             proxyToggleButton.setEnabled(true);
@@ -680,7 +804,9 @@ public class MainActivity extends Activity {
                 + "5. 代理端口只支持完整的 shell 命令；不支持交互式空命令、adb exec-out、文件传输（push/pull/install）、端口转发、sync 和 stdin 输入。"
                 + "每条命令最长执行 30 秒，stdout 最多 100 KB、stderr 最多 64 KB。\n\n"
                 + "6. 端口只覆盖主动连到这个端口的客户端；其他应用直接调用 Shizuku、Runtime.exec 或系统 ADB 端口的命令，无 Root 下仍无法截获。\n\n"
-                + "7. 最近 50 条监控记录保存在本应用私有目录，可一键清空。";
+                + "7. 最近 50 条监控记录保存在本应用私有目录，可一键清空。\n\n"
+                + "8. “应用日志”区块记录端口/代理服务、Shizuku 绑定与授权、命令处理结果和关键异常，"
+                + "可刷新查看、通过系统文件选择器导出为文本、分享或清空；导出不需要存储权限。";
         new AlertDialog.Builder(this)
                 .setTitle("使用说明")
                 .setMessage(message)
@@ -700,6 +826,164 @@ public class MainActivity extends Activity {
         historyText.setText(history.displayText());
     }
 
+    // ---------------------------------------------------------------- 应用日志 UI
+
+    private void refreshLogs() {
+        if (logText != null) {
+            logText.setText(AppLog.displayText());
+        }
+    }
+
+    private void confirmClearLogs() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.log_clear)
+                .setMessage(R.string.log_clear_confirm)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清空", (d, which) -> {
+                    AppLog.clear();
+                    refreshLogs();
+                    Toast.makeText(this, "日志已清空", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private void exportLogs() {
+        String timestamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
+                .format(new Date());
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, "adb-monitor-log-" + timestamp + ".txt");
+        try {
+            startActivityForResult(intent, REQUEST_CODE_EXPORT_LOG);
+        } catch (Throwable t) {
+            AppLog.exception(t);
+            Toast.makeText(this, R.string.log_export_failed, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void shareLogs() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.log_share)
+                .setMessage(R.string.log_share_confirm_message)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("继续分享", (d, which) -> doShareLogs())
+                .show();
+    }
+
+    private void doShareLogs() {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_TEXT, AppLog.exportText(this));
+        try {
+            startActivity(Intent.createChooser(send, getString(R.string.log_share)));
+        } catch (Throwable t) {
+            AppLog.exception(t);
+            Toast.makeText(this, "无法分享日志", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_CODE_EXPORT_LOG) {
+            return;
+        }
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        String content = AppLog.exportText(this);
+        OutputStream os = null;
+        try {
+            os = getContentResolver().openOutputStream(uri);
+            if (os == null) {
+                AppLog.exception(new IllegalStateException("打开日志输出流返回 null"));
+                Toast.makeText(this, R.string.log_export_failed, Toast.LENGTH_LONG).show();
+                return;
+            }
+            os.write(content.getBytes(StandardCharsets.UTF_8));
+            os.flush();
+            Toast.makeText(this, R.string.log_export_success, Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            AppLog.exception(t);
+            Toast.makeText(this, R.string.log_export_failed, Toast.LENGTH_LONG).show();
+        } finally {
+            if (os != null) {
+                try {
+                    os.close();
+                } catch (Throwable ignored) {
+                    // 关闭流失败不影响导出结果
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 权限与运行状态
+
+    private void refreshPermissionStatus() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            boolean notifyGranted = true;
+            if (Build.VERSION.SDK_INT >= 33) {
+                notifyGranted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED;
+            }
+            sb.append("通知权限：")
+                    .append(notifyGranted ? "已允许" : "未允许（需通知权限告知命令结果）")
+                    .append('\n');
+
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            boolean ignoring = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+            sb.append("电池优化：")
+                    .append(ignoring ? "已加入不优化白名单" : "系统可能在后台限制本应用")
+                    .append('\n');
+
+            String shizukuState;
+            if (isShizukuAlive()) {
+                shizukuState = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+                        ? "已连接并授权" : "已连接，尚未授权";
+            } else {
+                shizukuState = "未运行";
+            }
+            sb.append("Shizuku：").append(shizukuState);
+
+            String summary = sb.toString();
+            if (!summary.equals(lastPermissionSummary)) {
+                if (!lastPermissionSummary.isEmpty()) {
+                    AppLog.info(AppLogStore.Category.SHIZUKU,
+                            "权限/运行状态发生变化（Shizuku：" + shizukuState + "）");
+                }
+                lastPermissionSummary = summary;
+            }
+            permissionStatusText.setText(summary);
+        } catch (Throwable t) {
+            AppLog.exception(t);
+            permissionStatusText.setText("权限状态检查异常：" + t.getClass().getSimpleName());
+        }
+    }
+
+    private void openNotificationSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            startActivity(i);
+        } catch (Throwable t) {
+            AppLog.exception(t);
+            Toast.makeText(this, "无法打开通知设置，请手动到系统设置中开启", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void openBatterySettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+            startActivity(i);
+        } catch (Throwable t) {
+            AppLog.exception(t);
+            Toast.makeText(this, "无法打开电池优化设置", Toast.LENGTH_LONG).show();
+        }
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -708,6 +992,8 @@ public class MainActivity extends Activity {
         }
         boolean granted = grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        AppLog.info(AppLogStore.Category.PORT_PROXY,
+                granted ? "通知权限已允许" : "通知权限被拒绝，命令结果将无法通过通知告知");
         if (granted && pendingStartProxyAfterNotifyPermission) {
             int port;
             try {

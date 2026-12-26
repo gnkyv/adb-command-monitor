@@ -146,6 +146,7 @@ public class AdbProxyService extends Service {
         @Override
         public void log(String message) {
             Log.i(TAG, message);
+            AppLog.info(AppLogStore.Category.PORT_PROXY, message);
         }
     };
 
@@ -157,6 +158,7 @@ public class AdbProxyService extends Service {
                 shizukuBinding = false;
                 lastShizukuError = "Shizuku 服务已断开";
             }
+            AppLog.warn(AppLogStore.Category.SHIZUKU, "Shizuku binder 已断开");
         }
     };
 
@@ -180,12 +182,14 @@ public class AdbProxyService extends Service {
                 shizukuBinding = false;
                 lastShizukuError = "Shizuku 用户服务已断开";
             }
+            AppLog.warn(AppLogStore.Category.SHIZUKU, "Shizuku 用户服务已断开");
         }
     };
 
     @Override
     public void onCreate() {
         super.onCreate();
+        AppLog.info(AppLogStore.Category.PORT_PROXY, "代理服务已创建");
         mainHandler = new Handler(Looper.getMainLooper());
         history = new HistoryStore(this);
         createNotificationChannels();
@@ -221,6 +225,7 @@ public class AdbProxyService extends Service {
         if (ACTION_STOP.equals(action)) {
             sLastError = "";
             setEnabled(this, false);
+            AppLog.info(AppLogStore.Category.PORT_PROXY, "代理端口已停止");
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -309,6 +314,13 @@ public class AdbProxyService extends Service {
                         sBindHost = host;
                         sRunning = true;
                     }
+                    AppLog.info(AppLogStore.Category.PORT_PROXY,
+                            "代理端口已监听 " + host + ":" + s.getPort());
+                    if ("0.0.0.0".equals(host)) {
+                        AppLog.warn(AppLogStore.Category.PORT_PROXY,
+                                "已开放局域网监听 " + host + ":" + s.getPort()
+                                        + "；同一 Wi-Fi 下未配对设备均可连接，且为明文传输");
+                    }
                     updateRunningNotification("运行中 · " + host + ":" + s.getPort()
                             + " · 自动执行并检查风险；高风险需确认");
                     warmUpShizuku();
@@ -330,6 +342,7 @@ public class AdbProxyService extends Service {
                     sPort = 0;
                     sBindHost = "";
                     setEnabled(AdbProxyService.this, false);
+                    AppLog.error(AppLogStore.Category.PORT_PROXY, "代理端口启动失败：" + message);
                     Log.w(TAG, "代理端口启动失败：" + message);
                     notifyPromptChanged();
                     stopSelf();
@@ -403,6 +416,7 @@ public class AdbProxyService extends Service {
         try {
             Shizuku.bindUserService(userServiceArgs, shizukuConnection);
         } catch (Throwable t) {
+            AppLog.exception(t);
             finishBind(null, "绑定 Shizuku 用户服务失败：" + t.getClass().getSimpleName()
                     + "：" + t.getMessage());
         }
@@ -420,6 +434,11 @@ public class AdbProxyService extends Service {
             if (shizukuLatch != null) {
                 shizukuLatch.countDown();
             }
+        }
+        if (runner != null) {
+            AppLog.info(AppLogStore.Category.SHIZUKU, "Shizuku 用户服务已绑定，命令执行器可用");
+        } else if (error != null) {
+            AppLog.warn(AppLogStore.Category.SHIZUKU, "Shizuku 用户服务绑定失败：" + error);
         }
     }
 
@@ -473,6 +492,8 @@ public class AdbProxyService extends Service {
         }
 
         final RiskAnalyzer.Assessment assessment = RiskAnalyzer.analyze(rawCommand);
+        AppLog.info(AppLogStore.Category.COMMAND, "收到命令（风险等级 " + assessment.level.label
+                + "，来源 " + clientInfo + "）：" + AppLogStore.sanitize(rawCommand, 200));
         if (assessment.level != RiskAnalyzer.Level.HIGH) {
             // 只监控模式：安全/低/中风险直接经 Shizuku 执行，完成后只在通知栏告知。
             handleAutoShell(rawCommand, assessment, clientInfo, channel);
@@ -496,6 +517,7 @@ public class AdbProxyService extends Service {
             finishQuietly(channel, 126);
             history.add(assessment.level.label, "代理端口：待确认过多，未执行",
                     assessment.normalizedCommand);
+            AppLog.warn(AppLogStore.Category.COMMAND, "待确认高风险命令过多，本次命令未执行");
             notifyPromptChanged();
             return;
         }
@@ -525,6 +547,7 @@ public class AdbProxyService extends Service {
         if (!channel.isOpen()) {
             history.add(assessment.level.label, "代理端口：客户端已断开，未执行",
                     assessment.normalizedCommand);
+            AppLog.warn(AppLogStore.Category.COMMAND, "客户端已断开，高风险命令未执行");
             notifyPromptChanged();
             Log.i(TAG, "adb 客户端已断开，未执行：" + preview);
             return;
@@ -538,6 +561,9 @@ public class AdbProxyService extends Service {
             finishQuietly(channel, 126);
             history.add(assessment.level.label, timedOut ? "代理端口：高风险超时未执行" : "代理端口：高风险已拒绝",
                     assessment.normalizedCommand);
+            AppLog.warn(AppLogStore.Category.COMMAND, timedOut
+                    ? "高风险命令等待确认超时（120 秒），未执行"
+                    : "用户拒绝高风险命令，未执行");
             notifyPromptChanged();
             Log.i(TAG, (timedOut ? "高风险超时拒绝：" : "用户拒绝高风险命令：") + preview);
             return;
@@ -546,10 +572,12 @@ public class AdbProxyService extends Service {
         if (!channel.isOpen()) {
             history.add(assessment.level.label, "代理端口：客户端已断开，未执行",
                     assessment.normalizedCommand);
+            AppLog.warn(AppLogStore.Category.COMMAND, "客户端已断开，高风险命令未执行");
             notifyPromptChanged();
             return;
         }
 
+        AppLog.info(AppLogStore.Category.COMMAND, "用户允许执行高风险命令（来源 " + clientInfo + "）");
         Log.i(TAG, "用户允许执行高风险命令（来自 " + clientInfo + "）：" + preview);
         ExecResult result = executeViaShizuku(rawCommand);
         if (!channel.isOpen()) {
@@ -570,11 +598,18 @@ public class AdbProxyService extends Service {
                 history.add(assessment.level.label,
                         "代理端口：高风险已执行（退出码 " + result.exitCode + "）",
                         assessment.normalizedCommand);
+                AppLog.info(AppLogStore.Category.COMMAND,
+                        "高风险命令已执行，退出码 " + result.exitCode
+                                + "；stdout：" + outputSummary(result.stdout)
+                                + "；stderr：" + outputSummary(result.stderr));
             } else {
                 history.add(assessment.level.label, "代理端口：未执行（Shizuku 不可用）",
                         assessment.normalizedCommand);
+                AppLog.warn(AppLogStore.Category.COMMAND,
+                        "高风险命令未执行（Shizuku 执行器不可用）");
             }
         } catch (IOException e) {
+            AppLog.exception(e);
             Log.i(TAG, "向 adb 客户端回传结果失败：" + e.getMessage());
             history.add(assessment.level.label, "代理端口：回传失败",
                     assessment.normalizedCommand);
@@ -624,11 +659,18 @@ public class AdbProxyService extends Service {
                 history.add(assessment.level.label,
                         "代理端口：已自动执行（退出码 " + result.exitCode + "）",
                         assessment.normalizedCommand);
+                AppLog.info(AppLogStore.Category.COMMAND,
+                        "命令自动执行完成，退出码 " + result.exitCode
+                                + "；stdout：" + outputSummary(result.stdout)
+                                + "；stderr：" + outputSummary(result.stderr));
             } else {
                 history.add(assessment.level.label, "代理端口：未执行（Shizuku 不可用）",
                         assessment.normalizedCommand);
+                AppLog.warn(AppLogStore.Category.COMMAND,
+                        "命令未执行（Shizuku 执行器不可用）");
             }
         } catch (IOException e) {
+            AppLog.exception(e);
             Log.i(TAG, "向 adb 客户端回传结果失败：" + e.getMessage());
             history.add(assessment.level.label, "代理端口：回传失败",
                     assessment.normalizedCommand);
@@ -640,6 +682,18 @@ public class AdbProxyService extends Service {
             }
             notifyPromptChanged();
         }
+    }
+
+    /** 命令输出摘要：先脱敏再截断到约 200 字符；空输出标记为“（空）”，不记录完整大输出。 */
+    private static String outputSummary(byte[] output) {
+        if (output == null || output.length == 0) {
+            return "（空）";
+        }
+        String text = new String(output, StandardCharsets.UTF_8);
+        if (text.trim().isEmpty()) {
+            return "（空）";
+        }
+        return AppLogStore.sanitize(text, 200);
     }
 
     private static String previewForWaiting(String command) {
@@ -705,6 +759,8 @@ public class AdbProxyService extends Service {
         if (runner == null) {
             String detail = lastShizukuError == null || lastShizukuError.isEmpty()
                     ? "" : "（" + lastShizukuError + "）";
+            AppLog.warn(AppLogStore.Category.SHIZUKU, "命令执行器不可用："
+                    + (lastShizukuError == null ? "未知原因" : lastShizukuError));
             return notExecuted("无法连接 Shizuku 用户服务" + detail + "，命令没有执行。\n");
         }
         try {
@@ -728,6 +784,7 @@ public class AdbProxyService extends Service {
             byte[] stderr = Base64.decode(raw.substring(second + 1), Base64.DEFAULT);
             return new ExecResult(code, stdout, stderr, true);
         } catch (Throwable t) {
+            AppLog.exception(t);
             Log.w(TAG, "通过 Shizuku 执行失败", t);
             synchronized (shizukuLock) {
                 shellRunner = null;
