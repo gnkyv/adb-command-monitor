@@ -1,0 +1,38 @@
+name: Verify v1.4.0 release asset (temporary)
+
+on:
+  push:
+    paths:
+      - '.github/workflows/verify-v1.4.0-asset.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download release asset and verify SHA-256
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/release-asset
+          gh release download v1.4.0 --repo "$GITHUB_REPOSITORY" --pattern "ADB-Command-Monitor-v1.4.0.apk" --dir /tmp/release-asset --clobber
+          ls -l /tmp/release-asset
+          echo "77e6f43159882bbd25fd4df60ea6b4627f49e2195c26ab7ce6ac2427fb422058  /tmp/release-asset/ADB-Command-Monitor-v1.4.0.apk" | sha256sum -c -
+          test "$(stat -c%s /tmp/release-asset/ADB-Command-Monitor-v1.4.0.apk)" = "127144"
+
+      - name: Remove temporary verification workflow
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm .github/workflows/verify-v1.4.0-asset.yml
+          git commit -m "Remove one-time v1.4.0 release asset verification workflow"
+          git push origin HEAD:main
