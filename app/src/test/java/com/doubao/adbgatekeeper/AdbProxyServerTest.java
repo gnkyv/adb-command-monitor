@@ -60,6 +60,7 @@ public class AdbProxyServerTest {
         try (TestClient client = new TestClient(server.getPort())) {
             Packet cnxn = client.handshake();
             assertEquals(AdbProxyServer.A_CNXN, cnxn.command);
+            // 客户端通告 65536，服务端钳制到 [MIN_PAYLOAD, MAX_PAYLOAD] 区间。
             assertTrue(cnxn.arg1 >= 4 * 1024);
             assertTrue(cnxn.arg1 <= AdbProxyServer.MAX_PAYLOAD);
             assertEquals(65536, cnxn.arg1);
@@ -113,6 +114,7 @@ public class AdbProxyServerTest {
             assertEquals(serverId, clse.arg0);
             assertEquals(1, clse.arg1);
         }
+        // v1 协议不传输退出码；finish 后流应已关闭。
         AdbProxyServer.ShellChannel channel = channelRef.get();
         assertNotNull(channel);
         pollClosed(channel, 1000);
@@ -153,10 +155,10 @@ public class AdbProxyServerTest {
                 if (p.command == AdbProxyServer.A_WRTE) {
                     int frameId = p.payload[0] & 0xff;
                     int len = TestClient.getLE(p.payload, 1);
-                    if (frameId == 1) {
+                    if (frameId == 1) { // STDOUT
                         stdout.write(p.payload, 5, len);
                         stdoutFrames++;
-                    } else if (frameId == 3) {
+                    } else if (frameId == 3) { // EXIT
                         exitCode = p.payload[5] & 0xff;
                         exitSeen = true;
                     }
@@ -213,6 +215,7 @@ public class AdbProxyServerTest {
             assertTrue(serverId2 > 0);
             assertTrue(serverId1 != serverId2);
 
+            // 两条流的帧可能交错到达，按客户端流 id（arg1）分组后再断言，避免顺序依赖。
             Map<Integer, List<Packet>> byClient = new HashMap<>();
             int clseCount = 0;
             go1.countDown();
@@ -266,7 +269,7 @@ public class AdbProxyServerTest {
         AdbProxyServer server = startServer((command, shellV2, clientInfo, channel) -> {
             try {
                 channel.finish(5);
-                channel.finish(5);
+                channel.finish(5); // 第二次必须是空操作
             } catch (IOException ignored) {
                 // 忽略
             }
@@ -283,7 +286,7 @@ public class AdbProxyServerTest {
                     client.ack(1, serverId);
                 } else if (p.command == AdbProxyServer.A_CLSE) {
                     clseCount++;
-                    break;
+                    break; // 连接本身保持打开，读到 CLSE 即停止读取，避免阻塞到读超时。
                 }
             }
         }
@@ -309,6 +312,7 @@ public class AdbProxyServerTest {
             Packet okay = client.open(1, "shell:held");
             assertEquals(AdbProxyServer.A_OKAY, okay.command);
         }
+        // 等待 Handler 线程真正持有 channel 后再停止，避免任务还未调度就被 shutdownNow 拒绝。
         assertTrue(channelReady.await(1, java.util.concurrent.TimeUnit.SECONDS));
         server.stop();
         assertFalse(server.isRunning());
@@ -335,6 +339,7 @@ public class AdbProxyServerTest {
             client.handshake();
             Packet okay = client.open(1, "shell:slow");
             assertEquals(AdbProxyServer.A_OKAY, okay.command);
+            // 故意不回复 OKAY，让服务端写帧等待超时。
             Packet wrte = client.readPacket();
             assertNotNull(wrte);
             assertEquals(AdbProxyServer.A_WRTE, wrte.command);
