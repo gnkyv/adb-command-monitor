@@ -1,0 +1,32 @@
+name: Publish GitHub Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Publish v1.3.0 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view v1.3.0 >/dev/null 2>&1; then
+            gh release upload v1.3.0 releases/ADB-Command-Monitor-v1.3.0.apk --clobber
+          else
+            gh release create v1.3.0 releases/ADB-Command-Monitor-v1.3.0.apk \
+              --title 'ADB 命令监控 v1.3.0' \
+              --notes '无 Root 的 Android ADB 命令监控工具，支持风险分级、通知栏提示和高风险弹窗确认。适用于 Android 7.0 及以上，需要 Shizuku。APK SHA-256：3987b662095053be6ab6a850e20484fb0a4919f92cccdedd616443c78f6f48ad。'
+          fi
