@@ -49,6 +49,7 @@ public class AdbProxyService extends Service {
     public static final String PREFS = "proxy_prefs";
     private static final String KEY_PORT = "port";
     private static final String KEY_ALLOW_LAN = "allow_lan";
+    private static final String KEY_ENABLED = "enabled";
     public static final int DEFAULT_PORT = 15555;
 
     public static final int NOTIFY_RUNNING = 5111;
@@ -87,6 +88,16 @@ public class AdbProxyService extends Service {
 
     public static boolean isSavedAllowLan(Context context) {
         return prefs(context).getBoolean(KEY_ALLOW_LAN, false);
+    }
+
+    /** 用户是否仍处于“已启用”状态；默认 false，避免安装后被系统重建时自动起服务。 */
+    public static boolean isEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_ENABLED, false);
+    }
+
+    /** 写入启用/停用标志；apply 异步提交，读取端以 prefs 缓存为准。 */
+    public static void setEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply();
     }
 
     public static void saveConfig(Context context, int port, boolean allowLan) {
@@ -197,6 +208,7 @@ public class AdbProxyService extends Service {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_REFRESH_PROMPT.equals(action)) {
             // 以 startForegroundService 调用时也必须重新声明前台通知。
+            // 刷新提示不改变用户启用/停用标志。
             startForegroundCompat(buildRunningNotification(sRunning
                     ? "运行中 · " + sBindHost + ":" + sPort + " · 自动执行并检查风险"
                     : "ADB 代理端口已停止"));
@@ -208,6 +220,13 @@ public class AdbProxyService extends Service {
         }
         if (ACTION_STOP.equals(action)) {
             sLastError = "";
+            setEnabled(this, false);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        // 系统重建（intent 为 null）：仅当用户此前未主动停用才恢复；否则直接停止且不保留粘性。
+        if (intent == null && !isEnabled(this)) {
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -224,6 +243,7 @@ public class AdbProxyService extends Service {
             allowLan = isSavedAllowLan(this);
         }
         saveConfig(this, port, allowLan);
+        setEnabled(this, true);
 
         startForegroundCompat(buildRunningNotification(
                 "正在启动 ADB 代理端口（" + (allowLan ? "0.0.0.0" : "127.0.0.1") + ":" + port + "）…"));
@@ -309,6 +329,7 @@ public class AdbProxyService extends Service {
                     sRunning = false;
                     sPort = 0;
                     sBindHost = "";
+                    setEnabled(AdbProxyService.this, false);
                     Log.w(TAG, "代理端口启动失败：" + message);
                     notifyPromptChanged();
                     stopSelf();
@@ -461,7 +482,7 @@ public class AdbProxyService extends Service {
         // 高风险命令：先进入待确认队列，由界面弹出对话框；拒绝、超时都不会执行。
         String preview = previewForWaiting(rawCommand);
         try {
-            channel.sendStderr(("【ADB 命令守门员】发现高风险 ADB 命令，等待手机端确认："
+            channel.sendStderr(("【ADB 命令监控】发现高风险 ADB 命令，等待手机端确认："
                     + preview + "\n").getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             Log.i(TAG, "发送等待提示失败（客户端可能已断开）：" + e.getMessage());
@@ -767,7 +788,7 @@ public class AdbProxyService extends Service {
 
         Notification.Builder builder = newBuilder(CHANNEL_RUNNING)
                 .setSmallIcon(R.drawable.ic_stat_gate)
-                .setContentTitle("ADB 命令守门员 · 代理端口")
+                .setContentTitle("ADB 命令监控 · 代理端口")
                 .setContentText(contentText)
                 .setStyle(new Notification.BigTextStyle().bigText(contentText))
                 .setContentIntent(openPi)
@@ -839,7 +860,7 @@ public class AdbProxyService extends Service {
             String text = "风险：" + req.assessment.level.label + " · 命令：" + preview
                     + "\n用途：" + purpose
                     + "\n可能损失：" + loss
-                    + "\n点此打开 ADB 命令守门员，在对话框中决定是否执行。";
+                    + "\n点此打开 ADB 命令监控，在对话框中决定是否执行。";
 
             Notification.Builder builder = newBuilder(CHANNEL_PROMPT)
                     .setSmallIcon(R.drawable.ic_stat_gate)
