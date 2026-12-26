@@ -80,6 +80,7 @@ public class ProxyPromptManagerTest {
                 ProxyPromptManager.submit("pm clear com.example.demo", assessment(), "127.0.0.1:40003");
         assertNotNull(req);
         CountDownLatch waiterReady = new CountDownLatch(1);
+        // await 返回的是“是否已被决议（唤醒）”，不是“是否允许”；允许与否看 isAllowed()。
         AtomicBoolean woken = new AtomicBoolean(false);
         Thread waiter = new Thread(() -> {
             waiterReady.countDown();
