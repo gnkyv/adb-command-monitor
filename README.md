@@ -5,7 +5,8 @@
 - 应用名：**ADB 命令监控**（包名仍为 `com.doubao.adbgatekeeper`）
 - 版本：`1.3.0`（versionCode 4）
 - 支持系统：Android 7.0（API 24）及以上，目标 SDK 34
-- 成品：`ADB-Command-Monitor-v1.3.0.apk`（v2 签名发布版，非 debuggable，约 112 KB）
+- 成品：`releases/ADB-Command-Monitor-v1.3.0.apk`（v2 签名发布版，非 debuggable，约 112 KB）
+- 仓库自带 APK：`releases/` 目录保留 v1.0.0、v1.1.0、v1.2.0、v1.3.0 四个已签名安装包
 - APK SHA-256：`3987b662095053be6ab6a850e20484fb0a4919f92cccdedd616443c78f6f48ad`
 - 签名证书 SHA-256：`7cc6cfe4626b4a84e84bc7eb5fbb6461e39e3776583d929ad1c84aa3078fb1e7`（与 v1.0.0、v1.1.0、v1.2.0 相同）
 - 升级：与旧版本使用同一发布证书，可直接覆盖安装。配置与历史记录保留。
@@ -47,7 +48,7 @@
 
 ## 安装与首次配置
 
-1. 安装 `ADB-Command-Monitor-v1.3.0.apk`。覆盖安装即可升级，无需卸载旧版。
+1. 安装 `releases/ADB-Command-Monitor-v1.3.0.apk`。覆盖安装即可升级，无需卸载旧版。
 2. 手机上已安装并运行 **Shizuku**（Android 11 及以上可按 Shizuku 指引用无线调试启动，不需要电脑）。
 3. 打开“ADB 命令监控”，点“连接 / 授权 Shizuku”，在 Shizuku 弹窗中允许。
 4. Android 13 及以上启动监控端口前会请求**通知权限**：低/中风险命令只靠通知栏告知，拒绝通知权限时无法启动端口；可点击弹窗里的“去设置”开启后再启动。
@@ -115,7 +116,7 @@ adb -s 127.0.0.1:15555 shell pm clear com.example.demo
 
 ## 工程与重新构建
 
-源码目录：`/home/user/Doubao/chats/38456982055591170/adb-gatekeeper/`
+源码目录：本仓库根目录。
 
 关键文件：
 
@@ -133,17 +134,14 @@ adb -s 127.0.0.1:15555 shell pm clear com.example.demo
 - `app/src/test/java/com/doubao/adbgatekeeper/AdbProxyServerTest.java`：真实本机 Socket 的 ADB 协议测试（8 个）
 - `keystore/release.keystore`、`keystore.properties`：发布签名密钥与口令（仅本地保留，不要公开；升级必须沿用同一密钥）
 
-云电脑构建命令：
+构建命令（在仓库根目录、Android SDK 与 JDK 17 就绪后执行）：
 
 ```bash
-cd /home/user/android-dev
-unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy ALL_PROXY all_proxy
-source ./env.sh
-gradle -p /home/user/Doubao/chats/38456982055591170/adb-gatekeeper testDebugUnitTest assembleRelease lintRelease --no-daemon
+gradle testDebugUnitTest assembleRelease lintRelease --no-daemon
 ```
 
-产物在 `app/build/outputs/apk/release/app-release.apk`，发布时复制为 `ADB-Command-Monitor-v1.3.0.apk`。
+产物在 `app/build/outputs/apk/release/app-release.apk`；发布时复制到 `releases/ADB-Command-Monitor-v1.3.0.apk`（版本号按实际版本替换）。
 
 v1.3.0 构建验证结果：`BUILD SUCCESSFUL`；37 个单元测试全部通过（0 失败/0 错误）；`lintRelease` 为 0 errors、26 warnings；APK 通过 v2 签名校验，versionCode 4 / versionName 1.3.0，签名证书 SHA-256 与旧版本一致。
 
-源码仓库：`https://github.com/gnkyv/adb-command-monitor`（main 分支；签名密钥、口令与 APK 不提交到仓库）。
+源码与已签名 APK 仓库：`https://github.com/gnkyv/adb-command-monitor`（main 分支；签名密钥与口令不提交到仓库，APK 保存在 `releases/`）。

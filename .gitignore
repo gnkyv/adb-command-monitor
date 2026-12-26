@@ -5,5 +5,4 @@ keystore/
 keystore.properties
 *.jks
 *.keystore
-*.apk
 *.zip
