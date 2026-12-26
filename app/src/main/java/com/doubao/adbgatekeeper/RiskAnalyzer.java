@@ -565,6 +565,8 @@ public final class RiskAnalyzer {
             }
             if (isProtectedPath(target)) {
                 ctx.add(Level.HIGH, "重定向写入受保护路径", "会把输出写入 " + target + "，可能改动系统文件或破坏数据。");
+            } else if (isUnresolvablePath(target)) {
+                ctx.add(Level.HIGH, "重定向写入含变量或通配的路径", "目标路径 " + target + " 包含未展开的变量、花括号或通配符，无法静态确认是否指向系统或受保护目录，请核实后再执行。");
             } else {
                 ctx.add(Level.MEDIUM, "重定向写入文件", "会把输出写入 " + target + "，可能覆盖原文件或写入不信任的内容。");
             }
@@ -586,6 +588,22 @@ public final class RiskAnalyzer {
             s = "/" + s;
         }
         return s;
+    }
+
+    /**
+     * 路径含有无法静态展开的 shell 变量、花括号引用、波浪号或未引用通配符，
+     * 此时不能把它当作普通字面路径保守放行，需要由调用方提升风险等级。
+     */
+    private static boolean isUnresolvablePath(String p) {
+        if (p == null) {
+            return false;
+        }
+        String s = p.trim();
+        if (s.isEmpty()) {
+            return false;
+        }
+        return s.contains("$") || s.contains("{") || s.contains("}")
+                || s.contains("~") || s.contains("*") || s.contains("?");
     }
 
     private static boolean isProtectedPath(String p) {
@@ -1010,7 +1028,10 @@ public final class RiskAnalyzer {
         }
         int cIdx = args.indexOf("-c");
         if (cIdx >= 0 && cIdx + 1 < args.size()) {
-            analyzeScript(args.get(cIdx + 1), depth + 1, ctx);
+            // -c 后面的所有剩余参数合并为一条脚本；POSIX sh 中 $0 之后的参数
+            // 不参与脚本执行，但命令文本本身必须完整交给内部规则分析。
+            String inner = join(args.subList(cIdx + 1, args.size()), " ");
+            analyzeScript(inner, depth + 1, ctx);
             return;
         }
         if (args.contains("-n")) {
@@ -1243,8 +1264,10 @@ public final class RiskAnalyzer {
             return;
         }
         String sub = no.get(0);
-        if (sub.equals("query") || sub.equals("get-type") || sub.equals("read") || sub.equals("call")) {
-            ctx.add(Level.LOW, "读取 ContentProvider 数据", "会读取其他应用的内容提供者或发起调用，可能访问敏感数据。");
+        if (sub.equals("query") || sub.equals("get-type") || sub.equals("read")) {
+            ctx.add(Level.LOW, "读取 ContentProvider 数据", "会读取其他应用的内容提供者数据，可能访问敏感信息。");
+        } else if (sub.equals("call")) {
+            ctx.add(Level.MEDIUM, "调用 ContentProvider 接口", "content call 会调用 Provider 导出的方法；方法内部可能触发读取或写入操作，参数与实现无法静态确认。");
         } else if (sub.equals("insert") || sub.equals("update") || sub.equals("delete")) {
             ctx.add(Level.HIGH, "修改 ContentProvider 数据", "content " + sub + " 会写入、更新或删除其他应用的数据，可能不可恢复。");
         } else {
@@ -1514,6 +1537,7 @@ public final class RiskAnalyzer {
         boolean anyProtected = false;
         boolean anyStorage = false;
         boolean anyWildcard = false;
+        boolean anyUnresolvable = false;
         for (String t : targets) {
             if (isProtectedPath(t)) {
                 anyProtected = true;
@@ -1524,9 +1548,16 @@ public final class RiskAnalyzer {
             if (t.contains("*") || t.contains("?")) {
                 anyWildcard = true;
             }
+            if (isUnresolvablePath(t)) {
+                anyUnresolvable = true;
+            }
         }
         if (anyProtected) {
             ctx.add(Level.HIGH, "删除受保护路径", base + " 正在删除 " + join(targets, " ") + "，可能破坏系统文件或清空用户数据。");
+            return;
+        }
+        if (anyUnresolvable) {
+            ctx.add(Level.HIGH, "删除含变量或通配的路径", base + " 目标 " + join(targets, " ") + " 包含未展开的变量、花括号或通配符，无法静态确认是否指向系统或受保护目录，删除后果不可预估。");
             return;
         }
         if (recursive || anyWildcard) {
@@ -1774,25 +1805,62 @@ public final class RiskAnalyzer {
     }
 
     private static void analyzeDownloader(String base, List<String> args, Context ctx) {
-        String lower = join(args, " ").toLowerCase(Locale.ROOT);
         boolean upload = false;
-        String[] uploadLong = {"--data", "--form", "--upload-file", "--post-data", "--post-file"};
-        for (String flag : uploadLong) {
-            if (lower.contains(flag)) {
+        List<String> outputFiles = new ArrayList<>();
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            String low = a.toLowerCase(Locale.ROOT);
+
+            // 上传长选项（含 --data=...、--form=... 等粘连值形式）
+            if (low.startsWith("--data") || low.startsWith("--form")
+                    || low.startsWith("--upload-file") || low.startsWith("--post-data")
+                    || low.startsWith("--post-file")) {
                 upload = true;
+            }
+
+            // 上传短选项：独立形式、粘连值形式，或组合短选项簇（如 -vF、-vd、-vT）中的 d/F/T
+            if (a.startsWith("-") && !a.startsWith("--")) {
+                String cluster = a.substring(1);
+                for (int k = 0; k < cluster.length(); k++) {
+                    char c = cluster.charAt(k);
+                    if (c == 'd' || c == 'F' || c == 'T') {
+                        upload = true;
+                        break;
+                    }
+                }
+                if (a.length() > 2
+                        && (a.charAt(1) == 'd' || a.charAt(1) == 'F' || a.charAt(1) == 'T')
+                        && (a.charAt(2) == '@' || a.charAt(2) == '=')) {
+                    upload = true;
+                }
+            }
+
+            // 下载输出目标：curl -o/--output，wget -O/--output-document；裸 -O 不指定本地路径，无法静态判定。
+            if (a.equals("-o") || a.equals("-O") || low.equals("--output") || low.equals("--output-document")) {
+                if (i + 1 < args.size()) {
+                    outputFiles.add(args.get(i + 1));
+                    i++;
+                }
+            } else if (low.startsWith("--output=") || low.startsWith("--output-document=")) {
+                int eq = a.indexOf('=');
+                if (eq >= 0 && eq + 1 < a.length()) {
+                    outputFiles.add(a.substring(eq + 1));
+                }
+            }
+        }
+
+        boolean writesProtected = false;
+        for (String f : outputFiles) {
+            if (isProtectedPath(f)) {
+                writesProtected = true;
                 break;
             }
         }
-        // 大小写敏感的短参数：-d 数据、-F 表单上传、-T 上传文件
-        for (String a : args) {
-            if (a.equals("-d") || a.startsWith("-d@") || a.equals("-F") || a.equals("-T")
-                    || a.startsWith("-d ") || a.startsWith("-F ") || a.startsWith("-T ")) {
-                upload = true;
-                break;
-            }
-        }
+
         if (upload) {
             ctx.add(Level.HIGH, "向网络上传数据", base + " 的参数包含上传选项，可能把本机文件或数据发送到外部服务器。");
+        } else if (writesProtected) {
+            ctx.add(Level.HIGH, "下载内容写入受保护路径", base + " 会把下载内容写入 " + join(outputFiles, " ") + "，目标位于系统或受保护目录，可能覆盖系统文件。");
         } else {
             ctx.add(Level.MEDIUM, "访问网络或下载内容", base + " 会连接外部地址并下载数据；请确认 URL 可信，下载的文件可能被后续执行。");
         }
