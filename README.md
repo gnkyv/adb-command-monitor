@@ -10,9 +10,9 @@
 
 ## 下载
 
-- GitHub Releases；或安装包 `releases/ADB-Command-Monitor-v1.4.0.apk`。
-- 包名 `com.doubao.adbgatekeeper`，版本 1.4.0（versionCode 5）；签名证书与各版本一致，可直接覆盖升级。
-- APK SHA-256：`77e6f43159882bbd25fd4df60ea6b4627f49e2195c26ab7ce6ac2427fb422058`
+- GitHub Releases；或安装包 `releases/ADB-Command-Monitor-v1.4.1.apk`。
+- 包名 `com.doubao.adbgatekeeper`，版本 1.4.1（versionCode 6）；签名证书与各版本一致，可直接覆盖升级。
+- APK SHA-256：`06bc455788d4845b6d3a245c8ab5850fca34a1c4f122254d21ffa004c3655321`
 - 签名证书 SHA-256：`7cc6cfe4626b4a84e84bc7eb5fbb6461e39e3776583d929ad1c84aa3078fb1e7`
 
 ## 限制

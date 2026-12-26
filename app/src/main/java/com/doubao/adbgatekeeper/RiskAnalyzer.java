@@ -83,6 +83,9 @@ public final class RiskAnalyzer {
 
     private static final Set<String> SHELLS = new HashSet<>(Arrays.asList(
             "sh", "bash", "ash", "dash", "zsh", "ksh", "fish", "mksh", "csh", "tcsh"));
+    private static final Set<String> SCRIPT_INTERPRETERS = new HashSet<>(Arrays.asList(
+            "python", "python2", "python3", "node", "nodejs", "perl", "ruby", "lua",
+            "lua5.1", "lua5.2", "lua5.3", "lua5.4", "php", "tclsh", "wish", "deno", "bun"));
     private static final Set<String> ROOT_COMMANDS = new HashSet<>(Arrays.asList(
             "su", "sudo", "magisk", "ksu", "apatch", "supolicy"));
     private static final Set<String> HIGH_ALWAYS = new HashSet<>(Arrays.asList(
@@ -806,6 +809,11 @@ public final class RiskAnalyzer {
         // ---------- shell 解释器 / 动态执行 ----------
         if (SHELLS.contains(base)) {
             analyzeShell(base, args, pipedFromPrev, depth, ctx);
+            return;
+        }
+        if (SCRIPT_INTERPRETERS.contains(base)) {
+            ctx.add(Level.HIGH, "脚本解释器可执行任意代码",
+                    "“" + base + "”会直接运行脚本文件或 -c/-e 等参数中的代码，静态规则无法完整检查其中的命令、网络访问和文件操作；需要人工确认后再执行。");
             return;
         }
         if (ROOT_COMMANDS.contains(base)) {
@@ -1704,7 +1712,7 @@ public final class RiskAnalyzer {
         String all = join(args, " ").toLowerCase(Locale.ROOT);
         if (all.contains("system(") || all.contains("system (") || all.contains("| \"sh") || all.contains("|sh")
                 || all.contains("|&") || all.contains("print |")) {
-            ctx.add(Level.MEDIUM, "awk 可能执行外部命令", "awk 脚本包含 system 或管道执行，可能调用 shell 运行其他命令。");
+            ctx.add(Level.HIGH, "awk 可执行外部命令", "awk 脚本包含 system 或管道执行，可能调用 shell 运行任意命令；需要人工确认后再执行。");
         } else {
             ctx.add(Level.SAFE, "文本处理", "awk 通常只处理文本；未发现调用系统命令的写法。");
         }

@@ -97,6 +97,24 @@ public class RiskAnalyzerTest {
         assertEquals(RiskAnalyzer.Level.HIGH, level("adb shell pm clear com.example"));
         assertEquals(RiskAnalyzer.Level.HIGH, level("pm list packages | sh"));
         assertEquals(RiskAnalyzer.Level.HIGH, level("echo x > /data/system/foo"));
+        assertEquals(RiskAnalyzer.Level.HIGH, level("awk 'BEGIN { system(\"id\") }' file.txt"));
+    }
+
+    @Test
+    public void scriptInterpretersRequireConfirmation() {
+        String[] commands = {
+                "python3 -c \"import os; os.system('id')\"",
+                "python3 /data/local/tmp/evil.py",
+                "node -e \"require('child_process').execSync('id')\"",
+                "perl -e 'system(\"id\")'",
+                "ruby -e 'system(\"id\")'",
+                "lua -e 'os.execute(\"id\")'",
+                "timeout 10 python3 -c \"print(1)\"",
+                "env node -e \"console.log(1)\""
+        };
+        for (String command : commands) {
+            assertEquals(command, RiskAnalyzer.Level.HIGH, level(command));
+        }
     }
 
     @Test
